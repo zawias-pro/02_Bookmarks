@@ -413,6 +413,11 @@ const pull = async () => {
     if (local) await db.bookmarks.update(local.id, value);
     else await db.bookmarks.put({ id: remote.id, remoteId: remote.id, ...value });
   }
+  // Bookmarks go first, or a stale category still holding them blocks the pull forever.
+  const remoteBookmarkIds = new Set(remoteBookmarks.map((bookmark) => bookmark.id));
+  for (const local of await db.bookmarks.toArray()) {
+    if (local.remoteId && !pendingRemoteIds.has(local.remoteId) && !remoteBookmarkIds.has(local.remoteId)) await db.bookmarks.delete(local.id);
+  }
   const remoteCategoryIds = new Set(remoteCategories.map((category) => category.id));
   for (const local of await db.categories.toArray()) {
     if (!local.remoteId || pendingRemoteIds.has(local.remoteId) || remoteCategoryIds.has(local.remoteId)) continue;
@@ -443,14 +448,11 @@ const pull = async () => {
     });
     await db.categories.update(entry.categoryId, { positions: { ...Object.fromEntries(kept), ...Object.fromEntries(translated) } });
   }
-  const remoteBookmarkIds = new Set(remoteBookmarks.map((bookmark) => bookmark.id));
-  for (const local of localBookmarks) {
-    if (local.remoteId && !pendingRemoteIds.has(local.remoteId) && !remoteBookmarkIds.has(local.remoteId)) await db.bookmarks.delete(local.id);
-  }
   return;
 };
 
 let activeSync: Promise<void> | undefined;
+let activeWork: Promise<void> | undefined;
 // A refused record stays pending, so it is reported once instead of on every sync.
 const announcedRefusals = new Set<string>();
 const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number) => {
@@ -504,12 +506,27 @@ const runWorker = async () => {
 const syncNow = () => {
   if (activeSync) return activeSync;
   const work = runWorker();
+  activeWork = work;
   // The timeout only rejects the caller, so the worker stays locked until it really ends: a second
   // run over the same outbox rows would create the same records twice on the server.
-  const release = () => { activeSync = undefined; };
+  const release = () => { activeSync = undefined; activeWork = undefined; };
   work.then(release, release);
   activeSync = withTimeout(work, 15_000);
   return activeSync;
 };
 
-export { createBookmark, createCategory, deleteBookmark, deleteCategory, moveCategory, moveCategoryBookmark, refreshBookmarkIcon, reloadFavicons, setBookmarkIcon, syncNow, updateBookmark, updateCategory };
+const forceResyncAll = async () => {
+  if (!pb.authStore.isValid || !pb.authStore.record) throw new Error('Sign in to PocketBase before syncing.');
+  if (navigator.onLine === false) throw new Error('Connect to the internet before forcing a re-sync.');
+  // Wait for the worker itself, not its timeout, so a reset cannot clear rows mid-sync.
+  await activeWork?.catch(() => undefined);
+  await db.transaction('rw', db.bookmarks, db.categories, db.icons, db.outbox, async () => {
+    await db.bookmarks.clear();
+    await db.categories.clear();
+    await db.icons.clear();
+    await db.outbox.clear();
+  });
+  return syncNow();
+};
+
+export { createBookmark, createCategory, deleteBookmark, deleteCategory, forceResyncAll, moveCategory, moveCategoryBookmark, refreshBookmarkIcon, reloadFavicons, setBookmarkIcon, syncNow, updateBookmark, updateCategory };
