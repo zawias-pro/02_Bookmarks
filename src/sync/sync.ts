@@ -11,6 +11,7 @@ type RemoteBookmark = RecordModel & Pick<LocalBookmark, 'title' | 'link' | 'favi
 type Collection = OutboxMutation['collection'];
 type Notice = { message: string };
 export type IconReloadProgress = { done: number; total: number; reloaded: number; skipped: number };
+const currentIconVersion = 2;
 
 const collectionFor = (collection: Collection) => pb.collection<RemoteBookmark | RemoteCategory>(collection);
 const isNotFound = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error && error.status === 404;
@@ -74,7 +75,7 @@ const bookmarkFormData = async (snapshot: LocalBookmark, user?: string) => {
   data.set('category', await remoteCategoryId(snapshot.categoryId));
   if (user) data.set('user', user);
   if (snapshot.favicon?.startsWith('data:')) {
-    const favicon = snapshot.iconVersion === 1
+    const favicon = snapshot.iconVersion === currentIconVersion
       ? snapshot.favicon
       : (await normalizeIcon(await dataUrlToBlob(snapshot.favicon))).dataUrl;
     data.set('favicon', await dataUrlToFile(favicon));
@@ -207,7 +208,7 @@ const moveCategoryBookmark = async (categoryId: string, bookmarkId: string, slot
 };
 
 const saveBookmarkIcon = async (bookmark: LocalBookmark, favicon: string, iconSource: IconSource) => {
-  const updated = { ...bookmark, favicon, iconSource, iconVersion: 1, updatedAt: new Date().toISOString() };
+  const updated = { ...bookmark, favicon, iconSource, iconVersion: currentIconVersion, updatedAt: new Date().toISOString() };
   await db.transaction('rw', db.bookmarks, db.outbox, async () => {
     await db.bookmarks.put(updated);
     await enqueue({ collection: 'bookmarks', operation: bookmark.remoteId ? 'update' : 'create', entityId: bookmark.id, remoteId: bookmark.remoteId, snapshot: updated });
@@ -215,7 +216,7 @@ const saveBookmarkIcon = async (bookmark: LocalBookmark, favicon: string, iconSo
 };
 
 const markIconProcessed = async (bookmark: LocalBookmark) => {
-  const updated = { ...bookmark, iconVersion: 1, updatedAt: new Date().toISOString() };
+  const updated = { ...bookmark, iconVersion: currentIconVersion, updatedAt: new Date().toISOString() };
   await db.transaction('rw', db.bookmarks, db.outbox, async () => {
     await db.bookmarks.put(updated);
     await enqueue({ collection: 'bookmarks', operation: bookmark.remoteId ? 'update' : 'create', entityId: bookmark.id, remoteId: bookmark.remoteId, snapshot: updated });
@@ -226,7 +227,7 @@ const markIconProcessed = async (bookmark: LocalBookmark) => {
 const commitIcon = async (bookmark: LocalBookmark, favicon: string, iconSource: IconSource, onlyUnprocessed = false) => {
   const latest = await db.bookmarks.get(bookmark.id);
   if (!latest || latest.link !== bookmark.link) return false;
-  if (onlyUnprocessed && (latest.iconVersion ?? 0) >= 1) return false;
+  if (onlyUnprocessed && (latest.iconVersion ?? 0) >= currentIconVersion) return false;
   if (latest.iconSource === 'custom' && iconSource === 'auto') return false;
   await saveBookmarkIcon(latest, favicon, iconSource);
   return true;
@@ -234,7 +235,7 @@ const commitIcon = async (bookmark: LocalBookmark, favicon: string, iconSource: 
 
 const commitIconProcessed = async (bookmark: LocalBookmark) => {
   const latest = await db.bookmarks.get(bookmark.id);
-  if (!latest || latest.link !== bookmark.link || (latest.iconVersion ?? 0) >= 1) return false;
+  if (!latest || latest.link !== bookmark.link || (latest.iconVersion ?? 0) >= currentIconVersion) return false;
   await markIconProcessed(latest);
   return true;
 };
@@ -247,7 +248,7 @@ const createBookmark = async (input: { title: string; link: string; categoryId: 
   const custom = input.icon;
   const offline = navigator.onLine === false;
   let favicon = custom;
-  let iconVersion = 1;
+  let iconVersion = currentIconVersion;
   if (!custom) {
     if (offline) iconVersion = 0;
     else favicon = await resolveIcon(link);
@@ -281,7 +282,7 @@ const refreshBookmarkIcon = async (id: string) => {
   const favicon = await resolveIcon(bookmark.link);
   if (!favicon) throw new Error('This site exposes no readable icon. Upload one instead.');
   const current = await canonicalStoredIcon(bookmark.favicon);
-  if (favicon !== current || (bookmark.iconVersion ?? 0) < 1) await saveBookmarkIcon(bookmark, favicon, 'auto');
+  if (favicon !== current || (bookmark.iconVersion ?? 0) < currentIconVersion) await saveBookmarkIcon(bookmark, favicon, 'auto');
   void syncNow();
   return favicon;
 };
@@ -307,7 +308,7 @@ const reloadFavicons = async (onProgress?: (progress: IconReloadProgress) => voi
   let changed = 0;
   const reloadOne = async (bookmark: LocalBookmark) => {
     if (bookmark.iconSource === 'custom') {
-      if ((bookmark.iconVersion ?? 0) >= 1) {
+      if ((bookmark.iconVersion ?? 0) >= currentIconVersion) {
         skipped += 1;
         return;
       }
@@ -325,7 +326,7 @@ const reloadFavicons = async (onProgress?: (progress: IconReloadProgress) => voi
     const favicon = await resolveIcon(bookmark.link, signal);
     if (favicon) {
       const current = await canonicalStoredIcon(bookmark.favicon);
-      if (favicon !== current || (bookmark.iconVersion ?? 0) < 1) {
+      if (favicon !== current || (bookmark.iconVersion ?? 0) < currentIconVersion) {
         if (await commitIcon(bookmark, favicon, 'auto')) {
           reloaded += 1;
           changed += 1;
@@ -333,7 +334,7 @@ const reloadFavicons = async (onProgress?: (progress: IconReloadProgress) => voi
       }
       return;
     }
-    if ((bookmark.iconVersion ?? 0) >= 1) return;
+    if ((bookmark.iconVersion ?? 0) >= currentIconVersion) return;
     const current = await canonicalStoredIcon(bookmark.favicon);
     if (current) {
       if (await commitIcon(bookmark, current, 'auto', true)) {
@@ -359,7 +360,7 @@ const repairLegacyIcons = () => {
   if (activeRepair) return activeRepair;
   const work = (async () => {
     if (!pb.authStore.isValid || navigator.onLine === false) return;
-    const bookmarks = (await db.bookmarks.toArray()).filter((bookmark) => (bookmark.iconVersion ?? 0) < 1);
+    const bookmarks = (await db.bookmarks.toArray()).filter((bookmark) => (bookmark.iconVersion ?? 0) < currentIconVersion);
     if (bookmarks.length === 0) return;
     let changed = 0;
     const repairOne = async (bookmark: LocalBookmark) => {

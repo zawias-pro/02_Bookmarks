@@ -3,7 +3,6 @@ import type { NormalizedIcon } from './select.ts'
 import { prepareSvg } from './svg.ts'
 
 const canvasSize = 192
-const contentSize = 144
 const maxSourceSize = 512
 const minRasterSize = 16
 
@@ -21,8 +20,8 @@ const isSvgBlob = async (blob: Blob) => {
   return /<svg\b/i.test(head)
 }
 
-// Every source format ends up as one 192px png with the same safe margin, so a raster, an ico
-// and an svg with a missing viewBox all occupy the same box in the grid.
+// Every source format ends up as one tight 192px png with transparent borders removed; CSS owns
+// the padding around the icon, so a raster, an ico and an svg fill the same box in the grid.
 const normalizeIcon = async (blob: Blob): Promise<NormalizedIcon> => {
   const vector = await isSvgBlob(blob)
   if (blob.type && !blob.type.startsWith('image/') && !vector) throw new Error('The URL did not return an image.')
@@ -57,7 +56,7 @@ const normalizeIcon = async (blob: Blob): Promise<NormalizedIcon> => {
     if (!context) throw new Error('The browser could not draw the icon.')
     context.imageSmoothingEnabled = true
     context.imageSmoothingQuality = 'high'
-    const fitted = fitBounds(bounds, canvasSize, contentSize)
+    const fitted = fitBounds(bounds, canvasSize, canvasSize)
     context.drawImage(
       measure,
       bounds.x,

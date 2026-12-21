@@ -21,9 +21,9 @@ test('a fully transparent image is refused instead of stored as a blank icon', (
   assert.throws(() => contentBounds(new Uint8ClampedArray(8 * 8 * 4), 8, 8), /visible content/)
 })
 
-test('the content is centered in the 192px canvas without changing its aspect', () => {
-  const square = fitBounds({ x: 0, y: 0, width: 10, height: 10 }, 192, 144)
-  assert.deepEqual(square, { x: 24, y: 24, width: 144, height: 144 })
-  const wide = fitBounds({ x: 0, y: 0, width: 20, height: 10 }, 192, 144)
-  assert.deepEqual(wide, { x: 24, y: 60, width: 144, height: 72 })
+test('the content fills the 192px canvas without changing its aspect', () => {
+  const square = fitBounds({ x: 0, y: 0, width: 10, height: 10 }, 192, 192)
+  assert.deepEqual(square, { x: 0, y: 0, width: 192, height: 192 })
+  const wide = fitBounds({ x: 0, y: 0, width: 20, height: 10 }, 192, 192)
+  assert.deepEqual(wide, { x: 0, y: 48, width: 192, height: 96 })
 })
