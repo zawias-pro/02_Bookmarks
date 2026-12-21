@@ -24,21 +24,10 @@
   color: var(--color-text-secondary);
 }
 
-.urlRow {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.urlRow input {
-  flex: 1;
-  min-width: 0;
-  font: inherit;
-  padding: 0.55rem 0.7rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: var(--color-text);
+.statusText {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
 }
 
 .fileInput {

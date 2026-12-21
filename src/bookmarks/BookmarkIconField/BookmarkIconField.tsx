@@ -1,34 +1,39 @@
-import { useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import { useRef, useState, type ChangeEvent } from 'react'
 import { toast } from 'sonner'
 import { Button } from '../../components/Button/Button.tsx'
 import { normalizeIcon } from '../../icons/normalize.ts'
 import { IconLibraryModal } from '../../icons/IconLibraryModal/IconLibraryModal.tsx'
-import { resolveIconUrl } from '../../icons/resolve.ts'
+import type { IconLookup } from '../../icons/useIconLookup.ts'
 import type { IconSource } from '../../model/model.ts'
 import { BookmarkIcon } from '../BookmarkIcon/BookmarkIcon.tsx'
+import { CrossOriginIconFallback } from '../CrossOriginIconFallback/CrossOriginIconFallback.tsx'
 import styles from './BookmarkIconField.module.css'
 
 const BookmarkIconField = ({
   title,
   favicon,
   iconSource,
-  showSource = true,
-  label = 'Icon',
-  onChange,
+  lookup,
+  iconOverride,
+  isSaving,
   onRefresh,
+  onUpload,
+  onPick,
+  onSkipFallback,
 }: {
   title: string
   favicon?: string
   iconSource?: IconSource
-  showSource?: boolean
-  label?: string
-  onChange: (dataUrl: string) => unknown
-  onRefresh?: () => unknown
+  lookup: IconLookup | null
+  iconOverride?: string
+  isSaving: boolean
+  onRefresh: () => void
+  onUpload: (dataUrl: string) => void
+  onPick: (dataUrl: string) => void
+  onSkipFallback: () => void
 }) => {
   const [isBusy, setIsBusy] = useState(false)
   const [isLibraryOpen, setIsLibraryOpen] = useState(false)
-  const [isUrlOpen, setIsUrlOpen] = useState(false)
-  const [iconUrl, setIconUrl] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const run = async (action: () => unknown, failure: string) => {
@@ -44,22 +49,15 @@ const BookmarkIconField = ({
 
   const upload = async (file: File) => {
     const icon = await normalizeIcon(file)
-    await onChange(icon.dataUrl)
+    onUpload(icon.dataUrl)
   }
 
   const select = async (dataUrl: string) => {
     const response = await fetch(dataUrl)
     if (!response.ok) throw new Error('Could not read the saved icon.')
     const icon = await normalizeIcon(await response.blob())
-    await onChange(icon.dataUrl)
+    onPick(icon.dataUrl)
     setIsLibraryOpen(false)
-  }
-
-  const useUrl = async () => {
-    const dataUrl = await resolveIconUrl(iconUrl)
-    await onChange(dataUrl)
-    setIconUrl('')
-    setIsUrlOpen(false)
   }
 
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
@@ -68,36 +66,45 @@ const BookmarkIconField = ({
     if (file) void run(() => upload(file), 'Could not save the icon.')
   }
 
-  const handleUrlKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter') return
-    event.preventDefault()
-    if (iconUrl.trim()) void run(useUrl, 'Could not load the icon from that URL.')
-  }
+  const displayedFavicon = iconOverride ?? (lookup?.status === 'found' ? lookup.dataUrl : favicon)
+  let displayedSource: IconSource = 'auto'
+  if (iconOverride) displayedSource = 'custom'
+  else if (lookup?.status !== 'found' && iconSource === 'custom') displayedSource = 'custom'
+  const isLoading = lookup?.status === 'loading'
+  const showFallback = !iconOverride && lookup?.status === 'fallback'
 
   return (
     <div className={styles.field}>
-      <span className={styles.label}>{label}</span>
+      <span className={styles.label}>Icon</span>
       <div className={styles.row}>
-        <BookmarkIcon favicon={favicon} title={title} preview />
-        {showSource ? <span className={styles.source}>{iconSource === 'custom' ? 'Custom' : 'Auto'}</span> : null}
-        {onRefresh
-          ? <Button variant="ghost" disabled={isBusy} onClick={() => void run(onRefresh, 'Could not refresh the icon.')}>Refresh</Button>
-          : null}
-        <Button variant="ghost" disabled={isBusy} onClick={() => fileInputRef.current?.click()}>Upload</Button>
-        <Button variant="ghost" disabled={isBusy} onClick={() => setIsLibraryOpen(true)}>Pick</Button>
-        <Button variant="ghost" disabled={isBusy} onClick={() => setIsUrlOpen(!isUrlOpen)}>From URL</Button>
+        <BookmarkIcon favicon={displayedFavicon} title={title} preview />
+        <span className={styles.source}>{displayedSource === 'custom' ? 'Custom' : 'Auto'}</span>
+        <Button variant="ghost" disabled={isBusy || isSaving || isLoading} onClick={onRefresh}>
+          {isLoading ? 'Looking...' : 'Refresh'}
+        </Button>
+        <Button variant="ghost" disabled={isBusy || isSaving} onClick={() => fileInputRef.current?.click()}>Upload</Button>
+        <Button variant="ghost" disabled={isBusy || isSaving} onClick={() => setIsLibraryOpen(true)}>Pick</Button>
         <input className={styles.fileInput} ref={fileInputRef} type="file" accept="image/*" aria-label="Upload icon" onChange={handleFile} />
       </div>
-      {isUrlOpen
-        ? (
-          <div className={styles.urlRow}>
-            <input aria-label="Icon URL" placeholder="https://example.com/icon.png" value={iconUrl}
-                   onChange={(event) => setIconUrl(event.target.value)} onKeyDown={handleUrlKeyDown} />
-            <Button variant="ghost" disabled={isBusy || !iconUrl.trim()}
-                    onClick={() => void run(useUrl, 'Could not load the icon from that URL.')}>Use</Button>
-          </div>
-        )
-        : null}
+      {isLoading ? <p className={styles.statusText}>Looking for the site icon...</p> : null}
+      {iconOverride ? <p className={styles.statusText}>Icon ready. Save the bookmark to apply it.</p> : null}
+      {!iconOverride && lookup?.status === 'found' ? (
+        <p className={styles.statusText}>Icon found automatically. Save the bookmark to apply it.</p>
+      ) : null}
+      {!iconOverride && lookup?.status === 'offline' ? (
+        <p className={styles.statusText}>You are offline. The icon will not be refreshed now.</p>
+      ) : null}
+      {showFallback && lookup ? (
+        <CrossOriginIconFallback
+          key={`${lookup.link}-${lookup.status}`}
+          link={lookup.link}
+          candidates={lookup.candidates ?? []}
+          onUpload={onUpload}
+          onSkip={onSkipFallback}
+          skipLabel={favicon ? 'Keep current icon' : 'Save without icon'}
+          disabled={isBusy || isSaving}
+        />
+      ) : null}
       {isLibraryOpen
         ? <IconLibraryModal onClose={() => setIsLibraryOpen(false)} onSelect={(dataUrl) => void run(() => select(dataUrl), 'Could not set the icon.')} />
         : null}

@@ -9,12 +9,14 @@ const CrossOriginIconFallback = ({
   candidates,
   onUpload,
   onSkip,
+  skipLabel = 'Add without icon',
   disabled = false,
 }: {
   link: string
   candidates: string[]
   onUpload: (dataUrl: string) => void
   onSkip?: () => void
+  skipLabel?: string
   disabled?: boolean
 }) => {
   const [candidateIndex, setCandidateIndex] = useState(0)
@@ -68,7 +70,7 @@ const CrossOriginIconFallback = ({
           {isBusy ? 'Reading file...' : 'Upload saved icon'}
         </Button>
         {onSkip
-          ? <Button variant="ghost" disabled={isBusy || disabled} onClick={onSkip}>Add without icon</Button>
+          ? <Button variant="ghost" disabled={isBusy || disabled} onClick={onSkip}>{skipLabel}</Button>
           : null}
         <input className={styles.fileInput} ref={fileInputRef} type="file" accept="image/*"
                aria-label="Upload saved icon" onChange={handleFile} />

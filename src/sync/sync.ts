@@ -4,7 +4,7 @@ import { pb } from '../persistence/pocketbase.ts';
 import { categoryRows, descendantsOf, planCategoryDelete, planCategoryMove } from '../categories/tree.ts';
 import { dataUrlToBlob, dataUrlToFile, normalizeIcon } from '../icons/normalize.ts';
 import { resolveIcon } from '../icons/resolve.ts';
-import type { IconSource, LocalBookmark, LocalCategory, OutboxMutation } from '../model/model.ts';
+import type { IconInput, IconSource, LocalBookmark, LocalCategory, OutboxMutation } from '../model/model.ts';
 
 type RemoteCategory = RecordModel & Pick<LocalCategory, 'name' | 'order'> & { positions?: Record<string, number>; parent?: string };
 type RemoteBookmark = RecordModel & Pick<LocalBookmark, 'title' | 'link' | 'favicon' | 'iconSource' | 'iconVersion' | 'order'> & { category?: string };
@@ -246,7 +246,7 @@ const createBookmark = async (input: {
   categoryId: string;
   // undefined tries auto resolution; null means the form already tried and failed;
   // an object carries the normalized bytes from the resolver or a manual upload.
-  icon?: { dataUrl: string; source: IconSource } | null;
+  icon?: IconInput | null;
 }) => {
   const title = input.title.trim();
   const link = input.link.trim();
@@ -408,15 +408,22 @@ const repairLegacyIcons = () => {
   return work;
 };
 
-const updateBookmark = async (id: string, input: { title: string; link: string; categoryId: string }) => {
+const updateBookmark = async (id: string, input: { title: string; link: string; categoryId: string; icon?: IconInput }) => {
   const title = input.title.trim();
   const link = input.link.trim();
   if (!title || !link) throw new Error('Bookmark title and URL cannot be empty.');
   if (!input.categoryId) throw new Error('A bookmark must belong to a category.');
+  const iconFields = input.icon
+    ? {
+      favicon: (await normalizeIcon(await dataUrlToBlob(input.icon.dataUrl))).dataUrl,
+      iconSource: input.icon.source,
+      iconVersion: currentIconVersion,
+    }
+    : undefined;
   await db.transaction('rw', db.bookmarks, db.outbox, async () => {
     const bookmark = await db.bookmarks.get(id);
     if (!bookmark) throw new Error('Cannot update bookmark because it does not exist locally.');
-    const updated = { ...bookmark, title, link, categoryId: input.categoryId, updatedAt: new Date().toISOString() };
+    const updated = { ...bookmark, title, link, categoryId: input.categoryId, ...iconFields, updatedAt: new Date().toISOString() };
     await db.bookmarks.put(updated);
     await enqueue({ collection: 'bookmarks', operation: bookmark.remoteId ? 'update' : 'create', entityId: id, remoteId: bookmark.remoteId, snapshot: updated });
   });

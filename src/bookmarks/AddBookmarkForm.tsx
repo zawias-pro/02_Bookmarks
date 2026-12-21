@@ -1,87 +1,31 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { createBookmark } from '../sync/sync.ts'
 import { Modal } from '../components/Modal/Modal.tsx'
 import { Field } from '../components/Field/Field.tsx'
 import { Button } from '../components/Button/Button.tsx'
 import { useAppStore } from '../store/appStore.ts'
-import { resolveIconDetails } from '../icons/resolve.ts'
-import type { IconSource } from '../model/model.ts'
+import { useIconLookup } from '../icons/useIconLookup.ts'
+import type { IconInput } from '../model/model.ts'
 import { CategoryPicker } from './CategoryPicker/CategoryPicker.tsx'
 import { BookmarkIcon } from './BookmarkIcon/BookmarkIcon.tsx'
 import { CrossOriginIconFallback } from './CrossOriginIconFallback/CrossOriginIconFallback.tsx'
 import styles from './AddBookmarkForm.module.css'
 
-type IconLookup = {
-  link: string
-  status: 'loading' | 'found' | 'fallback' | 'offline'
-  dataUrl?: string
-  candidates?: string[]
-}
-
-type BookmarkIconInput = { dataUrl: string; source: IconSource }
-
 const AddBookmarkForm = () => {
   const [title, setTitle] = useState('')
   const [link, setLink] = useState('')
   const [iconOverride, setIconOverride] = useState<string | undefined>()
-  const [iconLookup, setIconLookup] = useState<IconLookup | null>(null)
   const [isAdding, setIsAdding] = useState(false)
-  const lookupRef = useRef<{ link: string; promise: Promise<IconLookup> } | null>(null)
   const selectedCategoryId = useAppStore((state) => state.selectedCategoryId)
   const [categoryId, setCategoryId] = useState(selectedCategoryId)
   const isBookmarkFormOpen = useAppStore((state) => state.isBookmarkFormOpen)
   const setBookmarkFormOpen = useAppStore((state) => state.setBookmarkFormOpen)
+  const { lookup: iconLookup, lookupLink } = useIconLookup(link, true)
 
   useEffect(() => {
     setIconOverride(undefined)
-    const trimmed = link.trim()
-    let url: URL | undefined
-    try {
-      url = new URL(trimmed)
-    } catch {
-      url = undefined
-    }
-    if (!url || !/^https?:$/.test(url.protocol)) {
-      lookupRef.current = null
-      setIconLookup(null)
-      return
-    }
-    if (navigator.onLine === false) {
-      lookupRef.current = null
-      setIconLookup({ link: trimmed, status: 'offline' })
-      return
-    }
-    const controller = new AbortController()
-    setIconLookup({ link: trimmed, status: 'loading' })
-    let timer: number | undefined
-    const promise = new Promise<IconLookup>((resolve) => {
-      timer = window.setTimeout(() => {
-        void resolveIconDetails(trimmed, controller.signal).then(({ dataUrl, candidates }) => {
-          resolve({ link: trimmed, status: dataUrl ? 'found' : 'fallback', dataUrl, candidates })
-        })
-      }, 450)
-    })
-    lookupRef.current = { link: trimmed, promise }
-    void promise.then((result) => {
-      if (lookupRef.current?.link === result.link) setIconLookup(result)
-    })
-    return () => {
-      controller.abort()
-      if (timer !== undefined) window.clearTimeout(timer)
-    }
   }, [link])
-
-  const lookupForLink = async (trimmedLink: string) => {
-    const current = lookupRef.current
-    if (current && current.link === trimmedLink) return await current.promise
-    return await resolveIconDetails(trimmedLink).then(({ dataUrl, candidates }): IconLookup => ({
-      link: trimmedLink,
-      status: dataUrl ? 'found' : 'fallback',
-      dataUrl,
-      candidates,
-    }))
-  }
 
   const closeAfterSave = () => {
     if (navigator.onLine === false) toast.info("You're offline. Saved on this device, will sync on reconnect.")
@@ -92,7 +36,7 @@ const AddBookmarkForm = () => {
     setBookmarkFormOpen(false)
   }
 
-  const saveBookmark = async (icon: BookmarkIconInput | null | undefined) => {
+  const saveBookmark = async (icon?: IconInput | null) => {
     const trimmedTitle = title.trim()
     const trimmedLink = link.trim()
     if (!trimmedTitle || !trimmedLink) return
@@ -121,9 +65,10 @@ const AddBookmarkForm = () => {
     }
     setIsAdding(true)
     try {
-      const lookup = await lookupForLink(trimmedLink)
+      const lookup = await lookupLink(trimmedLink)
+      if (!lookup) return
       if (!lookup.dataUrl) {
-        setIconLookup(lookup)
+        if (lookup.status === 'offline') await saveBookmark(undefined)
         return
       }
       await saveBookmark({ dataUrl: lookup.dataUrl, source: 'auto' })

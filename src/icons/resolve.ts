@@ -86,12 +86,4 @@ const resolveIconDetails = async (link: string, signal?: AbortSignal) => {
 const resolveIcon = async (link: string, signal?: AbortSignal) =>
   (await resolveIconDetails(link, signal)).dataUrl
 
-const resolveIconUrl = async (url: string) => {
-  const trimmed = url.trim()
-  if (!/^(https?:\/\/|data:image\/)/i.test(trimmed)) throw new Error('Enter a direct http(s) image URL.')
-  const blob = await readCandidate(trimmed)
-  if (!blob) throw new Error('The URL did not return a usable image.')
-  return blob.dataUrl
-}
-
-export { resolveIcon, resolveIconDetails, resolveIconUrl }
+export { resolveIcon, resolveIconDetails }

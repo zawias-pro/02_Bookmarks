@@ -1,6 +1,8 @@
 // A custom icon is never replaced by an automatic reload.
 export type IconSource = 'auto' | 'custom';
 
+export type IconInput = { dataUrl: string; source: IconSource };
+
 export interface LocalBookmark {
   id: string;
   remoteId?: string;
