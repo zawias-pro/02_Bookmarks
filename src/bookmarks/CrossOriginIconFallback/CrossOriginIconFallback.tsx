@@ -2,11 +2,13 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import { toast } from 'sonner'
 import { Button } from '../../components/Button/Button.tsx'
 import { normalizeIcon } from '../../icons/normalize.ts'
+import { BookmarkIcon } from '../BookmarkIcon/BookmarkIcon.tsx'
 import styles from './CrossOriginIconFallback.module.css'
 
 const CrossOriginIconFallback = ({
   link,
   candidates,
+  title,
   onUpload,
   onSkip,
   skipLabel = 'Add without icon',
@@ -14,6 +16,7 @@ const CrossOriginIconFallback = ({
 }: {
   link: string
   candidates: string[]
+  title?: string
   onUpload: (dataUrl: string) => void
   onSkip?: () => void
   skipLabel?: string
@@ -42,18 +45,27 @@ const CrossOriginIconFallback = ({
     if (file) void upload(file)
   }
 
+  const directIcon = candidate ?? candidates[0]
+
   return (
     <section className={styles.fallback} aria-labelledby="manual-icon-title">
       <h3 className={styles.heading} id="manual-icon-title">Manual icon upload</h3>
       <p className={styles.text}>
-        The site did not let the server download its icon automatically. This is the cross-origin fallback:
-        save the icon to disk, then upload the saved file here.
+        No icon was found automatically. The site may not publish one, or it may block cross-origin access.
+        Save an icon to disk, then upload the saved file here.
       </p>
       <ol className={styles.steps}>
         <li>
           {candidate
             ? <>Open <a href={candidate} target="_blank" rel="noopener noreferrer">the site icon</a> and save it to disk.</>
-            : <>Open <a href={link} target="_blank" rel="noopener noreferrer">the website</a> and save its icon to disk.</>}
+            : (
+              <>
+                Open <a href={link} target="_blank" rel="noopener noreferrer">the website</a> and save its icon to disk.
+                {directIcon
+                  ? <> You can also try <a href={directIcon} target="_blank" rel="noopener noreferrer">opening the icon URL directly</a>.</>
+                  : null}
+              </>
+            )}
         </li>
         <li>Choose the saved image file below. It will be stored on the server with the bookmark.</li>
       </ol>
@@ -64,7 +76,11 @@ const CrossOriginIconFallback = ({
                  onError={() => setCandidateIndex((index) => index + 1)} />
           </a>
         )
-        : null}
+        : (
+          <div className={styles.preview} title="No icon preview">
+            <BookmarkIcon title={title ?? ''} />
+          </div>
+        )}
       <div className={styles.actions}>
         <Button variant="ghost" disabled={isBusy || disabled} onClick={() => fileInputRef.current?.click()}>
           {isBusy ? 'Reading file...' : 'Upload saved icon'}

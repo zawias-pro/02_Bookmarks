@@ -99,6 +99,7 @@ const BookmarkIconField = ({
           key={`${lookup.link}-${lookup.status}`}
           link={lookup.link}
           candidates={lookup.candidates ?? []}
+          title={title}
           onUpload={onUpload}
           onSkip={onSkipFallback}
           skipLabel={favicon ? 'Keep current icon' : 'Save without icon'}

@@ -13,11 +13,21 @@ const IconLibraryModal = ({ onClose, onSelect }: { onClose: () => void; onSelect
   const icons = useLiveQuery(() => db.icons.orderBy('name').toArray(), []) ?? []
   const [name, setName] = useState('')
   const [isBusy, setIsBusy] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | undefined>()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
+    let cancelled = false
     // Offline, the cached library stays usable.
-    syncIcons().catch(() => undefined)
+    syncIcons()
+      .catch((error) => {
+        if (!cancelled) setLoadError(error instanceof Error ? error.message : 'Could not load saved icons.')
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false)
+      })
+    return () => { cancelled = true }
   }, [])
 
   const run = async (action: () => Promise<unknown>, failure: string) => {
@@ -56,8 +66,13 @@ const IconLibraryModal = ({ onClose, onSelect }: { onClose: () => void; onSelect
         <Button disabled={isBusy} onClick={() => fileInputRef.current?.click()}>Add icon</Button>
         <input className={styles.fileInput} ref={fileInputRef} type="file" accept="image/*" aria-label="Choose an icon file" onChange={handleFile} />
       </div>
+      {loadError ? <p className={styles.error} role="alert">Could not load saved icons: {loadError}</p> : null}
       {icons.length === 0
-        ? <p className={styles.empty}>No saved icons yet. Add one from a file, or upload directly on a bookmark.</p>
+        ? (
+          <p className={styles.empty}>
+            {isLoading ? 'Loading saved icons...' : 'No saved icons yet. Add one from a file, or upload directly on a bookmark.'}
+          </p>
+        )
         : (
           <ul className={styles.grid}>
             {icons.map((icon) => (

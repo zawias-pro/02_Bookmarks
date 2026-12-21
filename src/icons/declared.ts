@@ -1,13 +1,30 @@
-const candidatePaths = ['/favicon.svg', '/favicon.png', '/apple-touch-icon.png', '/favicon.ico', '/apple-touch-icon-precomposed.png']
+const candidatePaths = [
+  '/favicon.svg',
+  '/favicon.png',
+  '/favicon-32x32.png',
+  '/favicon-16x16.png',
+  '/apple-touch-icon.png',
+  '/favicon.ico',
+  '/apple-touch-icon-precomposed.png',
+  '/icon.svg',
+  '/icon.png',
+]
 
 const iconCandidates = (link: string) => {
   const origin = new URL(link).origin
   return candidatePaths.map((path) => `${origin}${path}`)
 }
 
+const decodeEntities = (value: string | undefined) => value
+  ?.replace(/&amp;/gi, '&')
+  .replace(/&quot;/gi, '"')
+  .replace(/&#39;|&apos;/gi, "'")
+  .replace(/&lt;/gi, '<')
+  .replace(/&gt;/gi, '>')
+
 const attribute = (tag: string, name: string) => {
   const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i'))
-  return match?.[1] ?? match?.[2] ?? match?.[3]
+  return decodeEntities(match?.[1] ?? match?.[2] ?? match?.[3])
 }
 
 const baseUrlFor = (html: string, baseUrl: string) => {

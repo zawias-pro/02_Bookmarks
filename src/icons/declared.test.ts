@@ -6,9 +6,13 @@ test('candidate icons use the origin of the link', () => {
   assert.deepEqual(iconCandidates('https://vpn.example.com:8443/app/page?x=1'), [
     'https://vpn.example.com:8443/favicon.svg',
     'https://vpn.example.com:8443/favicon.png',
+    'https://vpn.example.com:8443/favicon-32x32.png',
+    'https://vpn.example.com:8443/favicon-16x16.png',
     'https://vpn.example.com:8443/apple-touch-icon.png',
     'https://vpn.example.com:8443/favicon.ico',
     'https://vpn.example.com:8443/apple-touch-icon-precomposed.png',
+    'https://vpn.example.com:8443/icon.svg',
+    'https://vpn.example.com:8443/icon.png',
   ])
 })
 
@@ -49,6 +53,11 @@ test('non-icon and malformed links are ignored', () => {
 test('declared links resolve against the page base element', () => {
   const html = '<base href="https://cdn.example.com/assets/"><link rel="icon" href="icon.png">'
   assert.deepEqual(pickDeclaredIcon(html, 'https://example.com/app/'), ['https://cdn.example.com/assets/icon.png'])
+})
+
+test('html entities in an icon href are decoded', () => {
+  const html = '<link rel="icon" href="/icon.png?a=1&amp;b=2">'
+  assert.deepEqual(pickDeclaredIcon(html, 'https://example.com/'), ['https://example.com/icon.png?a=1&b=2'])
 })
 
 test('a manifest is found and its icons are ranked by size', () => {

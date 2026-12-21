@@ -14,7 +14,7 @@ routerAdd('GET', '/api/bookmarks/icon-proxy', (e) => {
   if (!host) throw new BadRequestError('The icon URL must be an absolute http(s) URL.');
   if (isPrivateHost(host)) throw new BadRequestError('The icon URL must point at a public host.');
 
-  const body = fetchBody(target, 6);
+  const body = fetchBody(target, 4);
   if (!body) throw new BadRequestError('Could not read the icon URL.');
 
   const type = body.contentType.toLowerCase();

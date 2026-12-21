@@ -23,7 +23,7 @@ export interface LocalIcon {
   name: string;
   dataUrl: string;
   updatedAt: string;
-  canonical?: boolean;
+  normalizerVersion?: number;
 }
 
 export interface LocalCategory {

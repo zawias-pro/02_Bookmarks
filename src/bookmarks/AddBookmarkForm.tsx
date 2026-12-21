@@ -6,6 +6,7 @@ import { Field } from '../components/Field/Field.tsx'
 import { Button } from '../components/Button/Button.tsx'
 import { useAppStore } from '../store/appStore.ts'
 import { useIconLookup } from '../icons/useIconLookup.ts'
+import { rememberUploadedIcon } from '../icons/library.ts'
 import type { IconInput } from '../model/model.ts'
 import { CategoryPicker } from './CategoryPicker/CategoryPicker.tsx'
 import { BookmarkIcon } from './BookmarkIcon/BookmarkIcon.tsx'
@@ -26,6 +27,13 @@ const AddBookmarkForm = () => {
   useEffect(() => {
     setIconOverride(undefined)
   }, [link])
+
+  const uploadIcon = (dataUrl: string) => {
+    setIconOverride(dataUrl)
+    void rememberUploadedIcon(title.trim() || 'Bookmark icon', dataUrl).catch((error) => {
+      toast.error(error instanceof Error ? error.message : 'Could not add the icon to the library.')
+    })
+  }
 
   const closeAfterSave = () => {
     if (navigator.onLine === false) toast.info("You're offline. Saved on this device, will sync on reconnect.")
@@ -106,7 +114,8 @@ const AddBookmarkForm = () => {
         key={iconLookup.link}
         link={iconLookup.link}
         candidates={iconLookup.candidates ?? []}
-        onUpload={setIconOverride}
+        title={title}
+        onUpload={uploadIcon}
         onSkip={() => void saveBookmark(null)}
         disabled={isAdding}
       />

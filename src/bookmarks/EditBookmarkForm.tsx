@@ -6,6 +6,7 @@ import { Field } from '../components/Field/Field.tsx'
 import { Button } from '../components/Button/Button.tsx'
 import { db } from '../persistence/database.ts'
 import { useIconLookup } from '../icons/useIconLookup.ts'
+import { rememberUploadedIcon } from '../icons/library.ts'
 import { deleteBookmark, updateBookmark } from '../sync/sync.ts'
 import type { IconInput } from '../model/model.ts'
 import { useAppStore } from '../store/appStore.ts'
@@ -46,6 +47,13 @@ const EditBookmarkForm = () => {
     setIconOverride(undefined)
     void lookupLink(trimmedLink, true).catch((error) => {
       toast.error(error instanceof Error ? error.message : 'Could not refresh the icon.')
+    })
+  }
+
+  const uploadIcon = (dataUrl: string) => {
+    setIconOverride(dataUrl)
+    void rememberUploadedIcon(title.trim() || bookmark?.title || 'Bookmark icon', dataUrl).catch((error) => {
+      toast.error(error instanceof Error ? error.message : 'Could not add the icon to the library.')
     })
   }
 
@@ -140,7 +148,7 @@ const EditBookmarkForm = () => {
           iconOverride={iconOverride}
           isSaving={isSaving}
           onRefresh={refreshIcon}
-          onUpload={setIconOverride}
+          onUpload={uploadIcon}
           onPick={setIconOverride}
           onSkipFallback={() => void saveBookmark(undefined)}
         />
