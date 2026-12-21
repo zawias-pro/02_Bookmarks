@@ -240,18 +240,30 @@ const commitIconProcessed = async (bookmark: LocalBookmark) => {
   return true;
 };
 
-const createBookmark = async (input: { title: string; link: string; categoryId: string; icon?: string }) => {
+const createBookmark = async (input: {
+  title: string;
+  link: string;
+  categoryId: string;
+  // undefined tries auto resolution; null means the form already tried and failed;
+  // an object carries the normalized bytes from the resolver or a manual upload.
+  icon?: { dataUrl: string; source: IconSource } | null;
+}) => {
   const title = input.title.trim();
   const link = input.link.trim();
   if (!title || !link) throw new Error('Bookmark title and URL cannot be empty.');
   if (!input.categoryId) throw new Error('Create a category before adding a bookmark.');
-  const custom = input.icon;
-  const offline = navigator.onLine === false;
-  let favicon = custom;
+  let favicon: string | undefined;
+  let iconSource: IconSource = 'auto';
   let iconVersion = currentIconVersion;
-  if (!custom) {
-    if (offline) iconVersion = 0;
-    else favicon = await resolveIcon(link);
+  if (input.icon === null) {
+    favicon = undefined;
+  } else if (input.icon) {
+    favicon = input.icon.dataUrl;
+    iconSource = input.icon.source;
+  } else if (navigator.onLine === false) {
+    iconVersion = 0;
+  } else {
+    favicon = await resolveIcon(link);
   }
   const id = createId();
   await db.transaction('rw', db.bookmarks, db.outbox, async () => {
@@ -261,7 +273,7 @@ const createBookmark = async (input: { title: string; link: string; categoryId: 
       title,
       link,
       favicon,
-      iconSource: custom ? 'custom' : 'auto',
+      iconSource,
       iconVersion,
       categoryId: input.categoryId,
       order: (last?.order ?? 0) + 1,

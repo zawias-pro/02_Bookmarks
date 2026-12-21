@@ -63,17 +63,28 @@ const better = (left: NormalizedIcon | undefined, right: NormalizedIcon | undefi
 // A tap on a public site is not proof this browser can read it: some sites send CORP same-origin
 // and reject a no-cors probe, while the server proxy still reads their favicon. So the page and
 // the candidate icons always go through the proxy, and the declared links win when they are sharp.
-const resolveIcon = async (link: string, signal?: AbortSignal) => {
+const resolveIconDetails = async (link: string, signal?: AbortSignal) => {
   const html = await readPage(link, signal)
   const declared = html ? pickDeclaredIcon(html, link) : []
   const declaredBest = await bestCandidate(declared, signal)
-  if (declaredBest && iconQuality(declaredBest) >= qualityThreshold) return declaredBest.dataUrl
-  const manifestBest = html ? await bestCandidate(await readManifestIcons(html, link, signal), signal) : undefined
+  if (declaredBest && iconQuality(declaredBest) >= qualityThreshold) {
+    return { dataUrl: declaredBest.dataUrl, candidates: declared }
+  }
+  const manifest = html ? await readManifestIcons(html, link, signal) : []
+  const manifestBest = await bestCandidate(manifest, signal)
   const bestDeclared = better(declaredBest, manifestBest)
-  if (bestDeclared && iconQuality(bestDeclared) >= qualityThreshold) return bestDeclared.dataUrl
-  const fallbackBest = await bestCandidate(iconCandidates(link), signal)
-  return better(bestDeclared, fallbackBest)?.dataUrl
+  const fallback = iconCandidates(link)
+  const candidates = [...new Set([...declared, ...manifest, ...fallback])]
+    .filter((url) => /^(https?:|data:)/i.test(url))
+  if (bestDeclared && iconQuality(bestDeclared) >= qualityThreshold) {
+    return { dataUrl: bestDeclared.dataUrl, candidates }
+  }
+  const fallbackBest = await bestCandidate(fallback, signal)
+  return { dataUrl: better(bestDeclared, fallbackBest)?.dataUrl, candidates }
 }
+
+const resolveIcon = async (link: string, signal?: AbortSignal) =>
+  (await resolveIconDetails(link, signal)).dataUrl
 
 const resolveIconUrl = async (url: string) => {
   const trimmed = url.trim()
@@ -83,4 +94,4 @@ const resolveIconUrl = async (url: string) => {
   return blob.dataUrl
 }
 
-export { resolveIcon, resolveIconUrl }
+export { resolveIcon, resolveIconDetails, resolveIconUrl }
