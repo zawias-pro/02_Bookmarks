@@ -1,7 +1,7 @@
 let serviceWorkerRegistration: Promise<ServiceWorkerRegistration | undefined> | undefined
 
 const appUpdateEvent = 'app-update-available'
-const appVersion = '0.19.1'
+const appVersion = '0.19.2'
 
 const notifyUpdateAvailable = (version: string) => {
   window.dispatchEvent(new CustomEvent(appUpdateEvent, { detail: { version } }))

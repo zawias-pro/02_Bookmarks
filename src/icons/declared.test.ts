@@ -11,6 +11,7 @@ test('candidate icons use the origin of the link', () => {
     'https://vpn.example.com:8443/apple-touch-icon.png',
     'https://vpn.example.com:8443/favicon.ico',
     'https://vpn.example.com:8443/apple-touch-icon-precomposed.png',
+    'https://vpn.example.com:8443/Content/favicon.ico',
     'https://vpn.example.com:8443/icon.svg',
     'https://vpn.example.com:8443/icon.png',
   ])
