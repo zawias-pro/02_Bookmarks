@@ -73,6 +73,20 @@
       },
       {
         "system": false,
+        "id": "field_icon_version",
+        "name": "iconVersion",
+        "type": "number",
+        "required": false,
+        "presentable": false,
+        "unique": false,
+        "options": {
+          "min": 0,
+          "max": null,
+          "noDecimal": true
+        }
+      },
+      {
+        "system": false,
         "id": "field_order",
         "name": "order",
         "type": "number",

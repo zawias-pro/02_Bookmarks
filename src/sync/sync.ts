@@ -2,13 +2,12 @@ import type { ClientResponseError, RecordModel } from 'pocketbase';
 import { db, createId } from '../persistence/database.ts';
 import { pb } from '../persistence/pocketbase.ts';
 import { categoryRows, descendantsOf, planCategoryDelete, planCategoryMove } from '../categories/tree.ts';
-import { dataUrlToFile, transcodeIcon } from '../icons/image.ts';
-import { faviconRejected } from '../icons/rejected.ts';
+import { dataUrlToBlob, dataUrlToFile, normalizeIcon } from '../icons/normalize.ts';
 import { resolveIcon } from '../icons/resolve.ts';
 import type { IconSource, LocalBookmark, LocalCategory, OutboxMutation } from '../model/model.ts';
 
 type RemoteCategory = RecordModel & Pick<LocalCategory, 'name' | 'order'> & { positions?: Record<string, number>; parent?: string };
-type RemoteBookmark = RecordModel & Pick<LocalBookmark, 'title' | 'link' | 'favicon' | 'iconSource' | 'order'> & { category?: string };
+type RemoteBookmark = RecordModel & Pick<LocalBookmark, 'title' | 'link' | 'favicon' | 'iconSource' | 'iconVersion' | 'order'> & { category?: string };
 type Collection = OutboxMutation['collection'];
 type Notice = { message: string };
 export type IconReloadProgress = { done: number; total: number; reloaded: number; skipped: number };
@@ -31,7 +30,23 @@ const localByRemote = async (collection: Collection, remoteId: string) =>
 const faviconUrl = (bookmark: RemoteBookmark) => {
   if (!bookmark.favicon) return undefined;
   if (bookmark.favicon.startsWith('data:')) return bookmark.favicon;
-  return pb.files.getURL(bookmark, bookmark.favicon);
+  const url = pb.files.getURL(bookmark, bookmark.favicon);
+  // The service worker caches icon files for a week, so a changed icon needs a new URL.
+  const separator = url.includes('?') ? '&' : '?';
+  return bookmark.updated ? `${url}${separator}v=${encodeURIComponent(bookmark.updated)}` : url;
+};
+
+// A stored icon may be an old data url or a PocketBase file; normalizing it gives comparable bytes.
+const canonicalStoredIcon = async (favicon: string | undefined) => {
+  if (!favicon) return undefined;
+  try {
+    const blob = favicon.startsWith('data:')
+      ? await dataUrlToBlob(favicon)
+      : await fetch(favicon).then(async (response) => response.ok ? await response.blob() : undefined);
+    return blob ? (await normalizeIcon(blob)).dataUrl : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 const remoteCategoryId = async (categoryId: string) => {
@@ -55,9 +70,15 @@ const bookmarkFormData = async (snapshot: LocalBookmark, user?: string) => {
   data.set('link', snapshot.link);
   data.set('order', String(snapshot.order));
   data.set('iconSource', snapshot.iconSource === 'custom' ? 'custom' : 'auto');
+  data.set('iconVersion', String(snapshot.iconVersion ?? 0));
   data.set('category', await remoteCategoryId(snapshot.categoryId));
   if (user) data.set('user', user);
-  if (snapshot.favicon?.startsWith('data:')) data.set('favicon', await dataUrlToFile(snapshot.favicon));
+  if (snapshot.favicon?.startsWith('data:')) {
+    const favicon = snapshot.iconVersion === 1
+      ? snapshot.favicon
+      : (await normalizeIcon(await dataUrlToBlob(snapshot.favicon))).dataUrl;
+    data.set('favicon', await dataUrlToFile(favicon));
+  }
   return data;
 };
 
@@ -186,23 +207,65 @@ const moveCategoryBookmark = async (categoryId: string, bookmarkId: string, slot
 };
 
 const saveBookmarkIcon = async (bookmark: LocalBookmark, favicon: string, iconSource: IconSource) => {
-  const updated = { ...bookmark, favicon, iconSource, updatedAt: new Date().toISOString() };
+  const updated = { ...bookmark, favicon, iconSource, iconVersion: 1, updatedAt: new Date().toISOString() };
   await db.transaction('rw', db.bookmarks, db.outbox, async () => {
     await db.bookmarks.put(updated);
     await enqueue({ collection: 'bookmarks', operation: bookmark.remoteId ? 'update' : 'create', entityId: bookmark.id, remoteId: bookmark.remoteId, snapshot: updated });
   });
 };
 
-const createBookmark = async (input: { title: string; link: string; categoryId: string }) => {
+const markIconProcessed = async (bookmark: LocalBookmark) => {
+  const updated = { ...bookmark, iconVersion: 1, updatedAt: new Date().toISOString() };
+  await db.transaction('rw', db.bookmarks, db.outbox, async () => {
+    await db.bookmarks.put(updated);
+    await enqueue({ collection: 'bookmarks', operation: bookmark.remoteId ? 'update' : 'create', entityId: bookmark.id, remoteId: bookmark.remoteId, snapshot: updated });
+  });
+};
+
+// Re-read the row before writing: a background repair must not overwrite an edit made while it fetched.
+const commitIcon = async (bookmark: LocalBookmark, favicon: string, iconSource: IconSource, onlyUnprocessed = false) => {
+  const latest = await db.bookmarks.get(bookmark.id);
+  if (!latest || latest.link !== bookmark.link) return false;
+  if (onlyUnprocessed && (latest.iconVersion ?? 0) >= 1) return false;
+  if (latest.iconSource === 'custom' && iconSource === 'auto') return false;
+  await saveBookmarkIcon(latest, favicon, iconSource);
+  return true;
+};
+
+const commitIconProcessed = async (bookmark: LocalBookmark) => {
+  const latest = await db.bookmarks.get(bookmark.id);
+  if (!latest || latest.link !== bookmark.link || (latest.iconVersion ?? 0) >= 1) return false;
+  await markIconProcessed(latest);
+  return true;
+};
+
+const createBookmark = async (input: { title: string; link: string; categoryId: string; icon?: string }) => {
   const title = input.title.trim();
   const link = input.link.trim();
   if (!title || !link) throw new Error('Bookmark title and URL cannot be empty.');
   if (!input.categoryId) throw new Error('Create a category before adding a bookmark.');
-  const favicon = navigator.onLine === false ? undefined : await resolveIcon(link);
+  const custom = input.icon;
+  const offline = navigator.onLine === false;
+  let favicon = custom;
+  let iconVersion = 1;
+  if (!custom) {
+    if (offline) iconVersion = 0;
+    else favicon = await resolveIcon(link);
+  }
   const id = createId();
   await db.transaction('rw', db.bookmarks, db.outbox, async () => {
     const last = await db.bookmarks.orderBy('order').last();
-    const bookmark: LocalBookmark = { id, title, link, favicon, iconSource: 'auto', categoryId: input.categoryId, order: (last?.order ?? 0) + 1, updatedAt: new Date().toISOString() };
+    const bookmark: LocalBookmark = {
+      id,
+      title,
+      link,
+      favicon,
+      iconSource: custom ? 'custom' : 'auto',
+      iconVersion,
+      categoryId: input.categoryId,
+      order: (last?.order ?? 0) + 1,
+      updatedAt: new Date().toISOString(),
+    };
     await db.bookmarks.add(bookmark);
     await enqueue({ collection: 'bookmarks', operation: 'create', entityId: bookmark.id, snapshot: bookmark });
   });
@@ -217,7 +280,8 @@ const refreshBookmarkIcon = async (id: string) => {
   if (navigator.onLine === false) throw new Error('Connect to the internet before refreshing the bookmark icon.');
   const favicon = await resolveIcon(bookmark.link);
   if (!favicon) throw new Error('This site exposes no readable icon. Upload one instead.');
-  if (favicon !== bookmark.favicon) await saveBookmarkIcon(bookmark, favicon, 'auto');
+  const current = await canonicalStoredIcon(bookmark.favicon);
+  if (favicon !== current || (bookmark.iconVersion ?? 0) < 1) await saveBookmarkIcon(bookmark, favicon, 'auto');
   void syncNow();
   return favicon;
 };
@@ -225,7 +289,8 @@ const refreshBookmarkIcon = async (id: string) => {
 const setBookmarkIcon = async (id: string, dataUrl: string) => {
   const bookmark = await db.bookmarks.get(id);
   if (!bookmark) throw new Error('Cannot set the bookmark icon because the bookmark does not exist locally.');
-  await saveBookmarkIcon(bookmark, dataUrl, 'custom');
+  const normalized = (await normalizeIcon(await dataUrlToBlob(dataUrl))).dataUrl;
+  await saveBookmarkIcon(bookmark, normalized, 'custom');
   void syncNow();
 };
 
@@ -239,23 +304,95 @@ const reloadFavicons = async (onProgress?: (progress: IconReloadProgress) => voi
   const bookmarks = await db.bookmarks.toArray();
   let reloaded = 0;
   let skipped = 0;
+  let changed = 0;
   const reloadOne = async (bookmark: LocalBookmark) => {
     if (bookmark.iconSource === 'custom') {
-      skipped += 1;
+      if ((bookmark.iconVersion ?? 0) >= 1) {
+        skipped += 1;
+        return;
+      }
+      const current = await canonicalStoredIcon(bookmark.favicon);
+      if (current) {
+        if (await commitIcon(bookmark, current, 'custom', true)) {
+          reloaded += 1;
+          changed += 1;
+        }
+      } else if (await commitIconProcessed(bookmark)) {
+        changed += 1;
+      }
       return;
     }
     const favicon = await resolveIcon(bookmark.link, signal);
-    if (!favicon || favicon === bookmark.favicon) return;
-    await saveBookmarkIcon(bookmark, favicon, 'auto');
-    reloaded += 1;
+    if (favicon) {
+      const current = await canonicalStoredIcon(bookmark.favicon);
+      if (favicon !== current || (bookmark.iconVersion ?? 0) < 1) {
+        if (await commitIcon(bookmark, favicon, 'auto')) {
+          reloaded += 1;
+          changed += 1;
+        }
+      }
+      return;
+    }
+    if ((bookmark.iconVersion ?? 0) >= 1) return;
+    const current = await canonicalStoredIcon(bookmark.favicon);
+    if (current) {
+      if (await commitIcon(bookmark, current, 'auto', true)) {
+        reloaded += 1;
+        changed += 1;
+      }
+    } else if (await commitIconProcessed(bookmark)) {
+      changed += 1;
+    }
   };
   for (let index = 0; index < bookmarks.length; index += iconBatchSize) {
     if (signal?.aborted) break;
     await Promise.all(bookmarks.slice(index, index + iconBatchSize).map(reloadOne));
     onProgress?.({ done: Math.min(index + iconBatchSize, bookmarks.length), total: bookmarks.length, reloaded, skipped });
   }
-  if (reloaded > 0) await syncNow();
+  if (changed > 0) await syncNow();
   return { reloaded, skipped };
+};
+
+// One-time upgrade of records saved before the canonical png format; iconVersion makes it stop.
+let activeRepair: Promise<void> | undefined;
+const repairLegacyIcons = () => {
+  if (activeRepair) return activeRepair;
+  const work = (async () => {
+    if (!pb.authStore.isValid || navigator.onLine === false) return;
+    const bookmarks = (await db.bookmarks.toArray()).filter((bookmark) => (bookmark.iconVersion ?? 0) < 1);
+    if (bookmarks.length === 0) return;
+    let changed = 0;
+    const repairOne = async (bookmark: LocalBookmark) => {
+      if (bookmark.iconSource === 'custom') {
+        const current = await canonicalStoredIcon(bookmark.favicon);
+        if (current) {
+          if (await commitIcon(bookmark, current, 'custom', true)) changed += 1;
+        } else if (await commitIconProcessed(bookmark)) {
+          changed += 1;
+        }
+        return;
+      }
+      const favicon = await resolveIcon(bookmark.link);
+      if (favicon) {
+        if (await commitIcon(bookmark, favicon, 'auto', true)) changed += 1;
+        return;
+      }
+      const current = await canonicalStoredIcon(bookmark.favicon);
+      if (current) {
+        if (await commitIcon(bookmark, current, 'auto', true)) changed += 1;
+      } else if (await commitIconProcessed(bookmark)) {
+        changed += 1;
+      }
+    };
+    for (let index = 0; index < bookmarks.length; index += iconBatchSize) {
+      await Promise.all(bookmarks.slice(index, index + iconBatchSize).map(repairOne));
+    }
+    if (changed > 0) await syncNow();
+  })();
+  const release = () => { activeRepair = undefined; };
+  work.then(release, release);
+  activeRepair = work;
+  return work;
 };
 
 const updateBookmark = async (id: string, input: { title: string; link: string; categoryId: string }) => {
@@ -291,34 +428,9 @@ const createRemote = async (mutation: OutboxMutation, snapshot: LocalBookmark | 
   return collectionFor(mutation.collection).create(await bookmarkFormData(bookmark, userId()));
 };
 
-// A refused icon is rasterised once and the record is sent again, instead of blocking the queue forever.
-const repairRejectedIcon = async (mutation: OutboxMutation, error: unknown, notice: (notice: Notice) => void) => {
-  if (mutation.collection !== 'bookmarks' || !faviconRejected(error)) return false;
-  const bookmark = mutation.snapshot as LocalBookmark;
-  if (!bookmark.favicon) return false;
-  const favicon = await transcodeIcon(bookmark.favicon).catch(() => undefined);
-  const updated = { ...bookmark, favicon, updatedAt: new Date().toISOString() };
-  await db.transaction('rw', db.bookmarks, db.outbox, async () => {
-    await db.bookmarks.update(mutation.entityId, { favicon });
-    await db.outbox.update(mutation.id, { snapshot: updated });
-  });
-  mutation.snapshot = updated;
-  if (!favicon) notice({ message: `The icon for "${bookmark.title}" could not be stored and was removed.` });
-  return true;
-};
-
-const remoteCall = async <T>(mutation: OutboxMutation, call: () => Promise<T>, notice: (notice: Notice) => void) => {
-  try {
-    return await call();
-  } catch (error) {
-    if (!await repairRejectedIcon(mutation, error, notice)) throw error;
-    return await call();
-  }
-};
-
 const processMutation = async (mutation: OutboxMutation, notice: (notice: Notice) => void) => {
   if (mutation.operation === 'create') {
-    const remote = await remoteCall(mutation, () => createRemote(mutation, mutation.snapshot), notice);
+    const remote = await createRemote(mutation, mutation.snapshot);
     const remoteFavicon = mutation.collection === 'bookmarks' ? faviconUrl(remote as RemoteBookmark) : undefined;
     if (mutation.collection === 'bookmarks' && (mutation.snapshot as LocalBookmark).favicon?.startsWith('data:') && (!remoteFavicon || remoteFavicon.startsWith('data:'))) {
       throw new Error('PocketBase did not store the bookmark icon as a file.');
@@ -354,7 +466,7 @@ const processMutation = async (mutation: OutboxMutation, notice: (notice: Notice
   const sendUpdate = async () => collectionFor(mutation.collection).update(mutation.remoteId!, mutation.collection === 'bookmarks'
     ? await bookmarkFormData(mutation.snapshot as LocalBookmark)
     : await categoryFormData(mutation.snapshot as LocalCategory));
-  const updatedRemote = mutation.operation === 'delete' ? undefined : await remoteCall(mutation, sendUpdate, notice);
+  const updatedRemote = mutation.operation === 'delete' ? undefined : await sendUpdate();
   const remoteFavicon = mutation.collection === 'bookmarks' && updatedRemote ? faviconUrl(updatedRemote as RemoteBookmark) : undefined;
   if (mutation.collection === 'bookmarks' && (mutation.snapshot as LocalBookmark).favicon?.startsWith('data:') && (!remoteFavicon || remoteFavicon.startsWith('data:'))) {
     throw new Error('PocketBase did not store the bookmark icon as a file.');
@@ -409,7 +521,8 @@ const pull = async () => {
     const existingFavicon = local && 'favicon' in local ? local.favicon : undefined;
     const favicon = faviconUrl(remote);
     const iconSource: IconSource = remote.iconSource === 'custom' ? 'custom' : 'auto';
-    const value = { title: remote.title, link: remote.link, favicon: favicon ?? existingFavicon, iconSource, order: remote.order, categoryId: category.id, updatedAt: remote.updated };
+    const iconVersion = typeof remote.iconVersion === 'number' ? remote.iconVersion : 0;
+    const value = { title: remote.title, link: remote.link, favicon: favicon ?? existingFavicon, iconSource, iconVersion, order: remote.order, categoryId: category.id, updatedAt: remote.updated };
     if (local) await db.bookmarks.update(local.id, value);
     else await db.bookmarks.put({ id: remote.id, remoteId: remote.id, ...value });
   }
@@ -526,7 +639,9 @@ const forceResyncAll = async () => {
     await db.icons.clear();
     await db.outbox.clear();
   });
-  return syncNow();
+  const synced = await syncNow();
+  void repairLegacyIcons();
+  return synced;
 };
 
-export { createBookmark, createCategory, deleteBookmark, deleteCategory, forceResyncAll, moveCategory, moveCategoryBookmark, refreshBookmarkIcon, reloadFavicons, setBookmarkIcon, syncNow, updateBookmark, updateCategory };
+export { createBookmark, createCategory, deleteBookmark, deleteCategory, forceResyncAll, moveCategory, moveCategoryBookmark, refreshBookmarkIcon, reloadFavicons, repairLegacyIcons, setBookmarkIcon, syncNow, updateBookmark, updateCategory };

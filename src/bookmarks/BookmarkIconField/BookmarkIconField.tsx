@@ -1,19 +1,37 @@
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { toast } from 'sonner'
 import { Button } from '../../components/Button/Button.tsx'
-import { readImage } from '../../icons/image.ts'
-import { addIcon } from '../../icons/library.ts'
+import { normalizeIcon } from '../../icons/normalize.ts'
 import { IconLibraryModal } from '../../icons/IconLibraryModal/IconLibraryModal.tsx'
-import { refreshBookmarkIcon, setBookmarkIcon } from '../../sync/sync.ts'
-import type { LocalBookmark } from '../../model/model.ts'
+import { resolveIconUrl } from '../../icons/resolve.ts'
+import type { IconSource } from '../../model/model.ts'
+import { BookmarkIcon } from '../BookmarkIcon/BookmarkIcon.tsx'
 import styles from './BookmarkIconField.module.css'
 
-const BookmarkIconField = ({ bookmark }: { bookmark: LocalBookmark }) => {
+const BookmarkIconField = ({
+  title,
+  favicon,
+  iconSource,
+  showSource = true,
+  label = 'Icon',
+  onChange,
+  onRefresh,
+}: {
+  title: string
+  favicon?: string
+  iconSource?: IconSource
+  showSource?: boolean
+  label?: string
+  onChange: (dataUrl: string) => unknown
+  onRefresh?: () => unknown
+}) => {
   const [isBusy, setIsBusy] = useState(false)
   const [isLibraryOpen, setIsLibraryOpen] = useState(false)
+  const [isUrlOpen, setIsUrlOpen] = useState(false)
+  const [iconUrl, setIconUrl] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const run = async (action: () => Promise<unknown>, failure: string) => {
+  const run = async (action: () => unknown, failure: string) => {
     setIsBusy(true)
     try {
       await action()
@@ -25,14 +43,23 @@ const BookmarkIconField = ({ bookmark }: { bookmark: LocalBookmark }) => {
   }
 
   const upload = async (file: File) => {
-    const dataUrl = await readImage(file)
-    await addIcon(bookmark.title, dataUrl)
-    await setBookmarkIcon(bookmark.id, dataUrl)
+    const icon = await normalizeIcon(file)
+    await onChange(icon.dataUrl)
   }
 
   const select = async (dataUrl: string) => {
-    await setBookmarkIcon(bookmark.id, dataUrl)
+    const response = await fetch(dataUrl)
+    if (!response.ok) throw new Error('Could not read the saved icon.')
+    const icon = await normalizeIcon(await response.blob())
+    await onChange(icon.dataUrl)
     setIsLibraryOpen(false)
+  }
+
+  const useUrl = async () => {
+    const dataUrl = await resolveIconUrl(iconUrl)
+    await onChange(dataUrl)
+    setIconUrl('')
+    setIsUrlOpen(false)
   }
 
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
@@ -41,21 +68,36 @@ const BookmarkIconField = ({ bookmark }: { bookmark: LocalBookmark }) => {
     if (file) void run(() => upload(file), 'Could not save the icon.')
   }
 
+  const handleUrlKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    if (iconUrl.trim()) void run(useUrl, 'Could not load the icon from that URL.')
+  }
+
   return (
     <div className={styles.field}>
-      <span className={styles.label}>Icon</span>
+      <span className={styles.label}>{label}</span>
       <div className={styles.row}>
-        <span className={styles.preview}>
-          {bookmark.favicon
-            ? <img src={bookmark.favicon} alt="" aria-hidden draggable={false} />
-            : <span className={styles.placeholder} aria-hidden>{bookmark.title.slice(0, 1).toUpperCase()}</span>}
-        </span>
-        <span className={styles.source}>{bookmark.iconSource === 'custom' ? 'Custom' : 'Auto'}</span>
-        <Button variant="ghost" disabled={isBusy} onClick={() => void run(() => refreshBookmarkIcon(bookmark.id), 'Could not refresh the icon.')}>Refresh</Button>
+        <BookmarkIcon favicon={favicon} title={title} preview />
+        {showSource ? <span className={styles.source}>{iconSource === 'custom' ? 'Custom' : 'Auto'}</span> : null}
+        {onRefresh
+          ? <Button variant="ghost" disabled={isBusy} onClick={() => void run(onRefresh, 'Could not refresh the icon.')}>Refresh</Button>
+          : null}
         <Button variant="ghost" disabled={isBusy} onClick={() => fileInputRef.current?.click()}>Upload</Button>
         <Button variant="ghost" disabled={isBusy} onClick={() => setIsLibraryOpen(true)}>Pick</Button>
+        <Button variant="ghost" disabled={isBusy} onClick={() => setIsUrlOpen(!isUrlOpen)}>From URL</Button>
         <input className={styles.fileInput} ref={fileInputRef} type="file" accept="image/*" aria-label="Upload icon" onChange={handleFile} />
       </div>
+      {isUrlOpen
+        ? (
+          <div className={styles.urlRow}>
+            <input aria-label="Icon URL" placeholder="https://example.com/icon.png" value={iconUrl}
+                   onChange={(event) => setIconUrl(event.target.value)} onKeyDown={handleUrlKeyDown} />
+            <Button variant="ghost" disabled={isBusy || !iconUrl.trim()}
+                    onClick={() => void run(useUrl, 'Could not load the icon from that URL.')}>Use</Button>
+          </div>
+        )
+        : null}
       {isLibraryOpen
         ? <IconLibraryModal onClose={() => setIsLibraryOpen(false)} onSelect={(dataUrl) => void run(() => select(dataUrl), 'Could not set the icon.')} />
         : null}

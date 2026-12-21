@@ -8,6 +8,8 @@ export interface LocalBookmark {
   link: string;
   favicon?: string;
   iconSource?: IconSource;
+  // 1 means the icon went through the canonical normalizer; 0 or missing needs a one-time repair.
+  iconVersion?: number;
   order: number;
   categoryId: string;
   updatedAt: string;
@@ -19,6 +21,7 @@ export interface LocalIcon {
   name: string;
   dataUrl: string;
   updatedAt: string;
+  canonical?: boolean;
 }
 
 export interface LocalCategory {

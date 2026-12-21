@@ -5,7 +5,7 @@ import { Modal } from '../components/Modal/Modal.tsx'
 import { Field } from '../components/Field/Field.tsx'
 import { Button } from '../components/Button/Button.tsx'
 import { db } from '../persistence/database.ts'
-import { deleteBookmark, updateBookmark } from '../sync/sync.ts'
+import { deleteBookmark, refreshBookmarkIcon, setBookmarkIcon, updateBookmark } from '../sync/sync.ts'
 import { useAppStore } from '../store/appStore.ts'
 import { BookmarkIconField } from './BookmarkIconField/BookmarkIconField.tsx'
 import { CategoryPicker } from './CategoryPicker/CategoryPicker.tsx'
@@ -64,7 +64,13 @@ const EditBookmarkForm = () => {
           <input id="edit-bookmark-link-input" type="url" value={link} onChange={(event) => setLink(event.target.value)} />
         </Field>
         <CategoryPicker categoryId={categoryId} onChange={setCategoryId} />
-        <BookmarkIconField bookmark={bookmark} />
+        <BookmarkIconField
+          title={bookmark.title}
+          favicon={bookmark.favicon}
+          iconSource={bookmark.iconSource}
+          onChange={(dataUrl) => setBookmarkIcon(bookmark.id, dataUrl)}
+          onRefresh={() => refreshBookmarkIcon(bookmark.id)}
+        />
         <Button type="submit">Save</Button>
         <Button type="button" variant="dangerGhost" onClick={() => void removeBookmark()}>Delete bookmark</Button>
       </form>

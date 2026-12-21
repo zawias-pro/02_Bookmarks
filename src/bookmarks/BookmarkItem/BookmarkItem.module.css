@@ -18,32 +18,6 @@
   -webkit-touch-callout: none;
 }
 
-.icon {
-  width: min(100%, 4rem);
-  aspect-ratio: 1;
-  overflow: hidden;
-  border-radius: 22.5%;
-  background: var(--color-surface);
-}
-
-.icon img {
-  width: 100%;
-  height: 100%;
-  padding: 15%;
-  object-fit: contain;
-}
-
-.placeholder {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  color: var(--color-on-fill);
-  background: var(--color-accent);
-  font-size: 1.5rem;
-  font-weight: 600;
-}
-
 .title {
   width: 100%;
   font-size: 0.8125rem;
@@ -54,14 +28,6 @@
 }
 
 @media (max-width: 700px) {
-  .icon {
-    border-radius: 18%;
-  }
-
-  .placeholder {
-    font-size: 1rem;
-  }
-
   .title {
     font-size: 0.6875rem;
   }

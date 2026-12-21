@@ -3,7 +3,7 @@ import type { UnsubscribeFunc } from 'pocketbase';
 import { toast } from 'sonner';
 import { pb } from '../persistence/pocketbase.ts';
 import { useAppStore } from '../store/appStore.ts';
-import { syncNow } from './sync.ts';
+import { repairLegacyIcons, syncNow } from './sync.ts';
 
 const useRealtimeSync = () => {
   const authUserId = useAppStore((state) => state.authUser?.id);
@@ -37,6 +37,7 @@ const useRealtimeSync = () => {
       }
       try {
         await syncNow();
+        if (!cancelled) void repairLegacyIcons();
         retryAttempt = 0;
         retryNoticeShown = false;
         return true;

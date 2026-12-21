@@ -12,10 +12,19 @@ const iconHost = (target) => {
 const maxBodyBytes = 2 * 1024 * 1024;
 
 // Fetches a public URL and returns its content type and bytes, or undefined when it cannot be read.
+// Browser-like headers keep sites that reject a bare proxy user agent from refusing their icon.
 const fetchBody = (target, timeout) => {
   let response;
   try {
-    response = $http.send({ url: target, timeout, headers: { 'user-agent': '02-bookmarks-icon-proxy' } });
+    response = $http.send({
+      url: target,
+      timeout,
+      headers: {
+        'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+        'accept': 'text/html,application/xhtml+xml,application/manifest+json,image/*,*/*;q=0.8',
+        'accept-language': 'en-US,en;q=0.9',
+      },
+    });
   } catch {
     return undefined;
   }

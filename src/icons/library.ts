@@ -1,7 +1,7 @@
 import type { RecordModel } from 'pocketbase'
 import { db } from '../persistence/database.ts'
 import { pb } from '../persistence/pocketbase.ts'
-import { dataUrlToFile, readImage } from './image.ts'
+import { dataUrlToFile, normalizeIcon } from './normalize.ts'
 import type { LocalIcon } from '../model/model.ts'
 
 // The library is server-owned: reading works offline from the cache, writing needs a connection.
@@ -16,7 +16,7 @@ const signedInUserId = () => {
 const downloadIcon = async (record: RemoteIcon) => {
   const response = await fetch(pb.files.getURL(record, record.image))
   if (!response.ok) throw new Error(`Could not download icon "${record.name}".`)
-  return await readImage(await response.blob())
+  return await normalizeIcon(await response.blob())
 }
 
 const syncIcons = async () => {
@@ -26,8 +26,9 @@ const syncIcons = async () => {
   const icons: LocalIcon[] = []
   for (const record of records) {
     const existing = cached.get(record.id)
-    const dataUrl = existing && existing.updatedAt === record.updated ? existing.dataUrl : await downloadIcon(record)
-    icons.push({ id: record.id, name: record.name, dataUrl, updatedAt: record.updated })
+    const reusable = existing && existing.canonical && existing.updatedAt === record.updated
+    const dataUrl = reusable ? existing.dataUrl : (await downloadIcon(record)).dataUrl
+    icons.push({ id: record.id, name: record.name, dataUrl, updatedAt: record.updated, canonical: true })
   }
   await db.transaction('rw', db.icons, async () => {
     await db.icons.clear()
@@ -46,7 +47,7 @@ const addIcon = async (name: string, dataUrl: string) => {
   data.set('user', user)
   data.set('image', await dataUrlToFile(dataUrl))
   const record = await pb.collection<RemoteIcon>('icons').create(data)
-  const icon: LocalIcon = { id: record.id, name: record.name, dataUrl, updatedAt: record.updated }
+  const icon: LocalIcon = { id: record.id, name: record.name, dataUrl, updatedAt: record.updated, canonical: true }
   await db.icons.put(icon)
   return icon
 }

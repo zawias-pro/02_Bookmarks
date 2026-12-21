@@ -1,46 +1,86 @@
-import { iconCandidates, pickDeclaredIcon } from './declared.ts'
-import { readImage } from './image.ts'
-import { probeIcon, proxyBlob } from './proxy.ts'
+import { iconCandidates, parseManifestIcons, pickDeclaredIcon, pickManifestUrl } from './declared.ts'
+import { normalizeIcon } from './normalize.ts'
+import { proxyBlob } from './proxy.ts'
+import { iconQuality, pickBestIcon } from './select.ts'
+import type { NormalizedIcon } from './select.ts'
 
-const reachTimeoutMs = 5_000
-const pageTimeoutMs = 8_000
-const probeTimeoutMs = 15_000
+const pageTimeoutMs = 6_000
+const imageTimeoutMs = 8_000
+const manifestTimeoutMs = 4_000
+const maxCandidates = 12
+const qualityThreshold = 64
 
 const signalFrom = (signal: AbortSignal | undefined, timeoutMs: number) =>
   signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
 
-// A host this browser cannot reach (offline, VPN off) is skipped instead of costing a proxy round trip.
-const isReachable = async (link: string, signal?: AbortSignal) => {
+const readPage = async (link: string, signal?: AbortSignal) => {
   try {
-    await fetch(iconCandidates(link)[0], { mode: 'no-cors', cache: 'no-store', signal: signalFrom(signal, reachTimeoutMs) })
-    return true
+    const blob = await proxyBlob(link, signalFrom(signal, pageTimeoutMs))
+    if (!blob || !/html|xml/i.test(blob.type)) return undefined
+    return (await blob.text()).slice(0, 200_000)
   } catch {
-    return false
+    return undefined
   }
 }
 
-const declaredIcons = async (link: string, signal?: AbortSignal) => {
+const readManifestIcons = async (html: string, link: string, signal?: AbortSignal) => {
+  const manifestUrl = pickManifestUrl(html, link)
+  if (!manifestUrl) return []
   try {
-    const blob = await proxyBlob(link, signalFrom(signal, pageTimeoutMs))
-    return blob ? pickDeclaredIcon((await blob.text()).slice(0, 200_000), link) : []
+    const blob = await proxyBlob(manifestUrl, signalFrom(signal, manifestTimeoutMs))
+    if (!blob) return []
+    return parseManifestIcons((await blob.text()).slice(0, 200_000), manifestUrl)
   } catch {
     return []
   }
 }
 
-// A site that declares <link rel="icon"> names its best icon; the usual paths cover sites that do not.
-const resolveIcon = async (link: string, signal?: AbortSignal) => {
-  if (!await isReachable(link, signal)) return undefined
-  const urls = [...await declaredIcons(link, signal), ...iconCandidates(link)].filter((url) => /^https?:/i.test(url))
-  // A probe that times out or breaks mid-body leaves this site without an icon; other icons still load.
-  const blob = await probeIcon(urls, signalFrom(signal, probeTimeoutMs)).catch(() => undefined)
-  if (!blob) return undefined
+const readCandidate = async (url: string, signal?: AbortSignal) => {
   try {
-    return await readImage(blob)
+    const blob = url.startsWith('data:')
+      ? await fetch(url, { signal: signalFrom(signal, imageTimeoutMs) }).then(async (response) => response.ok ? await response.blob() : undefined)
+      : await proxyBlob(url, signalFrom(signal, imageTimeoutMs))
+    if (!blob) return undefined
+    return await normalizeIcon(blob)
   } catch {
-    // The server streamed bytes the browser refuses to draw; this site has no usable icon.
     return undefined
   }
 }
 
-export { resolveIcon }
+const bestCandidate = async (urls: string[], signal?: AbortSignal) => {
+  const unique = [...new Set(urls.filter((url) => /^(https?:|data:)/i.test(url)))].slice(0, maxCandidates)
+  if (unique.length === 0) return undefined
+  const icons = await Promise.all(unique.map((url) => readCandidate(url, signal)))
+  return pickBestIcon(icons)
+}
+
+const better = (left: NormalizedIcon | undefined, right: NormalizedIcon | undefined) => {
+  if (!left) return right
+  if (!right) return left
+  return iconQuality(right) > iconQuality(left) ? right : left
+}
+
+// A tap on a public site is not proof this browser can read it: some sites send CORP same-origin
+// and reject a no-cors probe, while the server proxy still reads their favicon. So the page and
+// the candidate icons always go through the proxy, and the declared links win when they are sharp.
+const resolveIcon = async (link: string, signal?: AbortSignal) => {
+  const html = await readPage(link, signal)
+  const declared = html ? pickDeclaredIcon(html, link) : []
+  const declaredBest = await bestCandidate(declared, signal)
+  if (declaredBest && iconQuality(declaredBest) >= qualityThreshold) return declaredBest.dataUrl
+  const manifestBest = html ? await bestCandidate(await readManifestIcons(html, link, signal), signal) : undefined
+  const bestDeclared = better(declaredBest, manifestBest)
+  if (bestDeclared && iconQuality(bestDeclared) >= qualityThreshold) return bestDeclared.dataUrl
+  const fallbackBest = await bestCandidate(iconCandidates(link), signal)
+  return better(bestDeclared, fallbackBest)?.dataUrl
+}
+
+const resolveIconUrl = async (url: string) => {
+  const trimmed = url.trim()
+  if (!/^(https?:\/\/|data:image\/)/i.test(trimmed)) throw new Error('Enter a direct http(s) image URL.')
+  const blob = await readCandidate(trimmed)
+  if (!blob) throw new Error('The URL did not return a usable image.')
+  return blob.dataUrl
+}
+
+export { resolveIcon, resolveIconUrl }

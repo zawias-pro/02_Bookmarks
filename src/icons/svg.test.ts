@@ -1,35 +1,35 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addSvgNamespace, withSvgNamespace } from './svg.ts'
+import { prepareSvg } from './svg.ts'
 
-test('a missing namespace is added to the root svg tag', () => {
+test('a missing namespace and viewBox are added from the intrinsic size', () => {
   assert.equal(
-    addSvgNamespace('<svg viewBox="0 0 32 32"><rect/></svg>'),
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect/></svg>',
-  )
-  assert.equal(
-    addSvgNamespace('<?xml version="1.0"?>\n<svg width="8" height="8"/>'),
-    '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>',
+    prepareSvg('<svg width="16" height="16"><rect/></svg>'),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 16 16"><rect/></svg>',
   )
 })
 
-test('an existing namespace and markup without a root svg are left alone', () => {
-  const namespaced = '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>'
-  assert.equal(addSvgNamespace(namespaced), namespaced)
+test('non square intrinsic sizes keep their aspect ratio', () => {
+  const prepared = prepareSvg('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="46"><rect/></svg>')
+  assert.match(prepared, /viewBox="0 0 48 46"/)
+  assert.match(prepared, /width="512" height="491"/)
+})
+
+test('an existing viewBox is preserved and the rendered size is normalized', () => {
+  const prepared = prepareSvg('<svg viewBox="0 0 24 24" width="16px" height="16px"><path/></svg>')
+  assert.match(prepared, /viewBox="0 0 24 24"/)
+  assert.match(prepared, /xmlns="http:\/\/www.w3.org\/2000\/svg"/)
+  assert.match(prepared, /width="512" height="512"/)
+  assert.doesNotMatch(prepared, /16px/)
+})
+
+test('an svg without any size still gets a scalable square viewBox', () => {
+  const prepared = prepareSvg('<svg><circle/></svg>')
+  assert.match(prepared, /viewBox="0 0 256 256"/)
+  assert.match(prepared, /width="512" height="512"/)
+})
+
+test('markup without a root svg is left alone', () => {
   const html = '<html><body></body></html>'
-  assert.equal(addSvgNamespace(html), html)
-})
-
-test('only svg data urls are patched, in both encodings', () => {
-  const svg = '<svg viewBox="0 0 1 1"/>'
-  const patched = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>'
-  assert.equal(withSvgNamespace(`data:image/svg+xml,${encodeURIComponent(svg)}`), `data:image/svg+xml,${encodeURIComponent(patched)}`)
-  assert.equal(withSvgNamespace(`data:image/svg+xml;base64,${btoa(svg)}`), `data:image/svg+xml;base64,${btoa(patched)}`)
-  const png = 'data:image/png;base64,iVBORw0KGgo='
-  assert.equal(withSvgNamespace(png), png)
-})
-
-test('a well formed svg keeps its exact data url', () => {
-  const dataUrl = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg"/>')}`
-  assert.equal(withSvgNamespace(dataUrl), dataUrl)
+  assert.equal(prepareSvg(html), html)
 })
