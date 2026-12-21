@@ -6,7 +6,6 @@ const candidatePaths = [
   '/apple-touch-icon.png',
   '/favicon.ico',
   '/apple-touch-icon-precomposed.png',
-  '/Content/favicon.ico',
   '/icon.svg',
   '/icon.png',
 ]

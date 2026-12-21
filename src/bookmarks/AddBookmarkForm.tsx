@@ -114,7 +114,6 @@ const AddBookmarkForm = () => {
         key={iconLookup.link}
         link={iconLookup.link}
         candidates={iconLookup.candidates ?? []}
-        title={title}
         onUpload={uploadIcon}
         onSkip={() => void saveBookmark(null)}
         disabled={isAdding}
