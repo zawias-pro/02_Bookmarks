@@ -52,11 +52,8 @@ const BookmarkIconField = ({
     onUpload(icon.dataUrl)
   }
 
-  const select = async (dataUrl: string) => {
-    const response = await fetch(dataUrl)
-    if (!response.ok) throw new Error('Could not read the saved icon.')
-    const icon = await normalizeIcon(await response.blob())
-    onPick(icon.dataUrl)
+  const select = (dataUrl: string) => {
+    onPick(dataUrl)
     setIsLibraryOpen(false)
   }
 
@@ -106,7 +103,7 @@ const BookmarkIconField = ({
         />
       ) : null}
       {isLibraryOpen
-        ? <IconLibraryModal onClose={() => setIsLibraryOpen(false)} onSelect={(dataUrl) => void run(() => select(dataUrl), 'Could not set the icon.')} />
+        ? <IconLibraryModal onClose={() => setIsLibraryOpen(false)} onSelect={select} />
         : null}
     </div>
   )

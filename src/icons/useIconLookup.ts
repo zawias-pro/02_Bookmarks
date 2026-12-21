@@ -20,6 +20,13 @@ const validLink = (rawLink: string) => {
   }
 }
 
+const offlineLookup = (link: string): IconLookup => ({ link, status: 'offline' })
+
+const runLookup = async (link: string, signal?: AbortSignal): Promise<IconLookup> => {
+  const { dataUrl, candidates } = await resolveIconDetails(link, signal)
+  return { link, status: dataUrl ? 'found' : 'fallback', dataUrl, candidates }
+}
+
 const useIconLookup = (link: string, enabled: boolean, debounceMs = 450) => {
   const [lookup, setLookup] = useState<IconLookup | null>(null)
   const lookupRef = useRef<LookupEntry | null>(null)
@@ -38,18 +45,14 @@ const useIconLookup = (link: string, enabled: boolean, debounceMs = 450) => {
     }
     if (navigator.onLine === false) {
       lookupRef.current = null
-      setLookup({ link: trimmed, status: 'offline' })
+      setLookup(offlineLookup(trimmed))
       return
     }
     const controller = new AbortController()
     setLookup({ link: trimmed, status: 'loading' })
     let timer: number | undefined
     const promise = new Promise<IconLookup>((resolve) => {
-      timer = window.setTimeout(() => {
-        void resolveIconDetails(trimmed, controller.signal).then(({ dataUrl, candidates }) => {
-          resolve({ link: trimmed, status: dataUrl ? 'found' : 'fallback', dataUrl, candidates })
-        })
-      }, debounceMs)
+      timer = window.setTimeout(() => void resolve(runLookup(trimmed, controller.signal)), debounceMs)
     })
     lookupRef.current = { link: trimmed, promise }
     void promise.then((result) => {
@@ -65,19 +68,14 @@ const useIconLookup = (link: string, enabled: boolean, debounceMs = 450) => {
     const trimmed = validLink(rawLink)
     if (!trimmed) return null
     if (navigator.onLine === false) {
-      const offline: IconLookup = { link: trimmed, status: 'offline' }
+      const offline = offlineLookup(trimmed)
       lookupRef.current = null
       setLookup(offline)
       return offline
     }
     const current = lookupRef.current
     if (!force && current && current.link === trimmed) return await current.promise
-    const promise = resolveIconDetails(trimmed).then(({ dataUrl, candidates }): IconLookup => ({
-      link: trimmed,
-      status: dataUrl ? 'found' : 'fallback',
-      dataUrl,
-      candidates,
-    }))
+    const promise = runLookup(trimmed)
     lookupRef.current = { link: trimmed, promise }
     setLookup({ link: trimmed, status: 'loading' })
     const result = await promise
